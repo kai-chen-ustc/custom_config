@@ -1,5 +1,9 @@
 config/zshrc
 config/omz_custom/plugins/
 
+# Python test caches.
+__pycache__/
+*.py[cod]
+
 # Keep private deployment notes out of this public repository.
 /docs/remote-config.local.md

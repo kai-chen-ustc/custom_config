@@ -133,6 +133,18 @@ To restore a backed-up file, remove its current replacement and copy the matchin
 file from the printed backup directory using `cp -Pp`. Files that did not exist
 before setup will not appear in that backup directory.
 
+### Markdown preview
+
+With Glow installed, use `mdp README.md` to preview Markdown in a pager at the
+current terminal width. The alias lives in `config/bash_aliases`; after setup,
+open a new Zsh terminal or run `source ~/.bash_aliases` to load it. Width is read
+on each invocation; rerun the command after resizing the terminal.
+
+Glow's `-p` uses `less` by default (or your `PAGER` setting). In `less`, use
+Space / `b` to page down / up, `Ctrl+N` / `Ctrl+P` to move down / up one line,
+and `Ctrl+V` / `Esc` then `v` for Emacs-style page down / up. Press `h` for help
+or `q` to quit.
+
 ## Shared SSH configuration (optional)
 
 At the end of an interactive `./setup.sh`, answer the final question
@@ -346,3 +358,12 @@ Run the local checks with Python 3 (no remote connections or private keys used):
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+Tests use temporary homes and command substitutes. Argument and key-selection
+tests do not need a real SSH agent. Integration tests use temporary Unix sockets;
+real agents are given explicit temporary socket paths and tracked for cleanup.
+If a sandbox denies socket creation or process inspection, the affected tests
+report `skipped` with the reason. Run the same command in an unrestricted local
+terminal to validate those cases; skipped tests are not passing coverage.
+Interactive completion tests wait for shell readiness and completed input
+processing, with a timeout, instead of relying on fixed delays.

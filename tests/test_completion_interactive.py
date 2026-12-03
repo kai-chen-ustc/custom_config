@@ -1,5 +1,6 @@
 """Exercise real Zsh completion; never execute the completed SSH command."""
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import pty
 import re
@@ -10,6 +11,58 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def read_until(master, marker):
+    output = b''
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if select.select([master], [], [], 0.05)[0]:
+            chunk = os.read(master, 65536)
+            if not chunk:
+                break
+            output += chunk
+            if marker in output:
+                return re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output)
+    raise AssertionError(f'Terminal did not reach {marker!r}: {output!r}')
+
+
+@contextmanager
+def completion_shell(home, setup):
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen(['zsh', '-f'], stdin=slave, stdout=slave, stderr=slave,
+            cwd=home, env=dict(os.environ, HOME=str(home), ZDOTDIR=str(home), TERM='xterm',
+                              ZSH_CUSTOM=str(ROOT / 'config/omz_custom'), TMUX='', TMUX_PANE=''))
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(slave)
+    try:
+        os.write(master, b'autoload -Uz compinit; compinit -D; ' + setup +
+                 b'capture-buffer() { print -r -- "BUFFER=$BUFFER"; printf "\\036DONE\\037"; }; '
+                 b'zle -N capture-buffer; bindkey "^X" capture-buffer; '
+                 b"PS1=$'\\036READY\\037'\n")
+        read_until(master, b'\x1eREADY\x1f')
+        yield master
+    finally:
+        try:
+            process.kill()
+            process.wait(timeout=5)
+        finally:
+            os.close(master)
+
+
+def complete(master, command):
+    try:
+        os.write(master, command + b'\x18')
+        return read_until(master, b'\x1eDONE\x1f')
+    finally:
+        os.write(master, b'\x03\x15\x18')
+        output = read_until(master, b'\x1eDONE\x1f')
+        if b'BUFFER=\r\n' not in output:
+            raise AssertionError(f'Terminal input was not cleared: {output!r}')
 
 
 class InteractiveCompletionTest(unittest.TestCase):
@@ -38,44 +91,17 @@ class InteractiveCompletionTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('hostname example.invalid\n', result.stdout)
                     self.assertIn('user fixture-user\n', result.stdout)
-                    master, slave = pty.openpty()
-                    process = subprocess.Popen(['zsh', '-f'], stdin=slave, stdout=slave, stderr=slave,
-                                               cwd=home, env=env)
-                    os.close(slave)
-
-                    def read_output():
-                        output = b''
-                        deadline = time.monotonic() + 0.6
-                        while time.monotonic() < deadline:
-                            if select.select([master], [], [], 0.05)[0]:
-                                output += os.read(master, 65536)
-                        return output
-
-                    try:
-                        read_output()
-                        os.write(master, b'autoload -Uz compinit; compinit -D; '
-                                 b'source "$ZSH_CUSTOM/custom.zsh"; '
-                                 b'source "$ZSH_CUSTOM/custom.zsh"; PS1="READY> "\n')
-                        read_output()
+                    with completion_shell(home, b'source "$ZSH_CUSTOM/custom.zsh"; '
+                                          b'source "$ZSH_CUSTOM/custom.zsh"; ') as master:
                         for command in ('ssh', 'scp', 'sshk'):
                             with self.subTest(command=command):
-                                os.write(master, (command + ' shared-\t').encode())
-                                output = read_output()
+                                output = complete(master, (command + ' shared-\t').encode())
                                 for host in (b'shared-alpha', b'shared-beta', b'shared-local'):
                                     self.assertIn(host, output)
-                                os.write(master, b'\x03\x15')
-                                read_output()
-                                os.write(master, (command + ' -F ' + str(override) + ' override-\t').encode())
-                                output = read_output()
+                                output = complete(master, (command + ' -F ' + str(override) + ' override-\t').encode())
                                 self.assertIn(b'override-alpha', output)
                                 self.assertIn(b'override-beta', output)
                                 self.assertNotIn(b'shared-alpha', output)
-                                os.write(master, b'\x03\x15')
-                                read_output()
-                    finally:
-                        process.kill()
-                        process.wait()
-                        os.close(master)
 
     def test_hosts_and_private_keys(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -88,46 +114,21 @@ class InteractiveCompletionTest(unittest.TestCase):
                 (keys / name).write_text('-----BEGIN OPENSSH PRIVATE KEY-----\n')
             (keys / 'public.pub').write_text('ssh-ed25519 placeholder\n')
             Path(directory, 'unrelated-file').touch()
-            master, slave = pty.openpty()
-            process = subprocess.Popen(['zsh', '-f'], stdin=slave, stdout=slave, stderr=slave,
-                cwd=directory, env=dict(os.environ, HOME=directory, TERM='xterm',
-                    ZSH_CUSTOM=str(ROOT / 'config/omz_custom'), TMUX='', TMUX_PANE=''))
-            os.close(slave)
-
-            def read_output():
-                output = b''
-                deadline = time.monotonic() + 1
-                while time.monotonic() < deadline:
-                    if select.select([master], [], [], 0.1)[0]:
-                        output += os.read(master, 65536)
-                return re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output)
-
-            try:
-                read_output()
-                os.write(master, b'autoload -Uz compinit; compinit -D; '
-                         b'zstyle ":completion:*:*:*:*:*" menu select; unsetopt menu_complete; setopt auto_menu; '
-                         b'zstyle ":completion:*" matcher-list "m:{a-z}={A-Z}" "r:|=*" "l:|=* r:|=*"; '
-                         b'source "$ZSH_CUSTOM/custom.zsh"; '
-                         b'capture-buffer() { print -r -- "BUFFER=$BUFFER"; }; '
-                         b'zle -N capture-buffer; bindkey "^X" capture-buffer; PS1="READY> "\n'  )
-                read_output()
-                os.write(master, b'sshk \t')
-                output = read_output()
+            with completion_shell(directory,
+                    b'zstyle ":completion:*:*:*:*:*" menu select; unsetopt menu_complete; setopt auto_menu; '
+                    b'zstyle ":completion:*" matcher-list "m:{a-z}={A-Z}" "r:|=*" "l:|=* r:|=*"; '
+                    b'source "$ZSH_CUSTOM/custom.zsh"; ') as master:
+                output = complete(master, b'sshk \t')
                 for host in (b'alpha-server', b'beta-server', b'gamma-server'):
                     self.assertIn(host, output)
                 self.assertNotIn(b'unrelated-file', output)
-                os.write(master, b'\x03\x15')
-                read_output()
-                os.write(master, b'sshk alpha-server --key \t')
-                output = read_output()
+                output = complete(master, b'sshk alpha-server --key \t')
                 for key in (b'work_key', b'personal_key', b'private keys in ~/.ssh'):
                     self.assertIn(key, output)
                 self.assertNotIn(b'public.pub', output)
                 self.assertNotIn(b'unrelated-file', output)
-                os.write(master, b'\x03\x15')
-                read_output()
-                os.write(master, b'sshk alpha-server --key work\t')
-                self.assertIn(str(keys / 'work_key').encode(), read_output())
+                self.assertIn(str(keys / 'work_key').encode(),
+                              complete(master, b'sshk alpha-server --key work\t'))
                 for command, expected in (
                     (b'sshk --\t', b'--key'),
                     (b'sshk --k\t', b'--key'),
@@ -142,18 +143,8 @@ class InteractiveCompletionTest(unittest.TestCase):
                     (b'sshk alpha-server -p 2222 --\t', b'--key'),
                 ):
                     with self.subTest(command=command):
-                        os.write(master, b'\x03\x15')
-                        read_output()
-                        os.write(master, command)
-                        output = read_output()
-                        if expected not in output:
-                            os.write(master, b'\x18')
-                            output += read_output()
+                        output = complete(master, command)
                         self.assertIn(expected, output)
                         self.assertNotIn(b'unrelated-file', output)
                         self.assertNotIn(b'public.pub', output)
                         self.assertNotIn(b'possibilities', output)
-            finally:
-                process.kill()
-                process.wait()
-                os.close(master)

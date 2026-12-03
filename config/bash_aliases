@@ -11,6 +11,7 @@ case $(uname -s) in
     *)      alias df='df -Th' ;;
 esac
 alias du='du -h'
+alias mdp='glow -p -w "$(tput cols)"'
 
 alias gc="git clean -f -e '!*.orig'"
 
