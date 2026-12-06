@@ -2,7 +2,7 @@
 
 This public guide uses example host names and paths. Actual hosts, accounts,
 key paths, backups, and validation results belong in the private Seafile record
-`server-sync/deploy/herdr/README.md`. Neither document should contain credentials.
+`server-sync/deploy/herdr/herdr-deployment.md`. Neither document should contain credentials.
 
 The remote Zsh block's source is
 [`config/remote/hc-agent.zsh`](../config/remote/hc-agent.zsh). Deploy changes

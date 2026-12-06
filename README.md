@@ -295,7 +295,7 @@ run `ssh-add -l` on the remote host to verify the expected key fingerprint.
 
 Setup, verification, and rollback are documented in
 [Remote configuration](docs/remote-config.md). Keep host-specific deployment
-records in the private synced `server-sync/deploy/herdr/README.md`, outside this
+records in the private synced `server-sync/deploy/herdr/herdr-deployment.md`, outside this
 public repository. The remote shell block is tracked
 in [config/remote/hc-agent.zsh](config/remote/hc-agent.zsh).
 
