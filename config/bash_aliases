@@ -15,6 +15,8 @@ alias mdp='glow -p -w "$(tput cols)"'
 
 alias gc="git clean -f -e '!*.orig'"
 
+alias codex="codex --no-daemon"
+
 git-prune-local() {
     local current_worktree branch worktree_path worktree_status
 
